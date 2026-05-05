@@ -64,8 +64,8 @@ The script will automatically process the data, train the selected models across
 ## 📈 Outputs
 
 Upon completion, the pipeline automatically creates a `results/` folder and outputs the performance metrics in two formats:
-- `baseline_raw_results(OURS).csv`: Detailed performance metrics for every single independent run.
-- `baseline_all_summary_results(OURS).csv`: Aggregated summary table showcasing Mean ± Standard Deviation of the metrics across multiple runs.
+- `baseline_raw_results.csv`: Detailed performance metrics for every single independent run.
+- `baseline_all_summary_results.csv`: Aggregated summary table showcasing Mean ± Standard Deviation of the metrics across multiple runs.
 
 ## 📝 License
 This project is released under the MIT License.
