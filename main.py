@@ -188,7 +188,7 @@ if __name__ == '__main__':
                             "AGATa": lambda: agata_pipeline(train_loader_t, labeled_loader_t, val_loader_t, test_loader_t, data_t['y_test'], info_t, pretrain_epochs=pre_epochs, finetune_epochs=fine_epochs, patience=PATIENCE),
                             "PTaRL": lambda: ptarl_pipeline(TensorDataset(data_t['X_train']), labeled_dataset_t, labeled_loader_t, val_loader_t, test_loader_t, data_t['y_test'], info_t, epochs=TOTAL_EPOCHS, patience=PATIENCE),
                             
-                            "Ours": lambda: my_model_pipeline(train_loader_t, labeled_dataset_t, labeled_loader_t, unlabeled_dataset_t, unlabeled_loader_t, val_loader_t, test_loader_t, data_t['y_test'], info_t, pretrain_epochs=pre_epochs, finetune_epochs=fine_epochs_ours, patience=PATIENCE, label_ratio=LABEL_RATIO, config=OursConfig()),
+                            "Ours": lambda: gate_pipeline(train_loader_t, labeled_dataset_t, labeled_loader_t, unlabeled_dataset_t, unlabeled_loader_t, val_loader_t, test_loader_t, data_t['y_test'], info_t, pretrain_epochs=pre_epochs, finetune_epochs=fine_epochs_ours, patience=PATIENCE, label_ratio=LABEL_RATIO, config=OursConfig()),
                                                
                         }
 
