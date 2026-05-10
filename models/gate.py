@@ -46,7 +46,7 @@ class OursConfig:
         self.pretrain_lr = 1e-3
         
         # Fine-tuning (SoftNCA)
-        self.final_embed_dim = 64
+        self.final_embed_dim = 128
         self.nca_sample_ratio = 0.4
         self.finetune_lr = 1e-4
         
@@ -92,16 +92,16 @@ class GATE_Encoder(nn.Module):
     def __init__(self, num_numerical, cat_cardinalities, config: OursConfig): 
         super().__init__()
         self.num_numerical = num_numerical
-        self.num_projectors = nn.ModuleList([nn.Linear(1, config.embed_dim) for _ in range(num_numerical)])
         
-        cat_embed_dims = [max(128, int(card**0.5)) for card in cat_cardinalities]
-        self.cat_embedders = nn.ModuleList([nn.Embedding(card, d) for card, d in zip(cat_cardinalities, cat_embed_dims)])
-        self.cat_projectors = nn.ModuleList([nn.Linear(d, config.embed_dim) for d in cat_embed_dims])
-
+        self.cat_embedders = nn.ModuleList([nn.Embedding(card, config.cat_embed_dim) for card in cat_cardinalities])
+        self.num_projectors = nn.ModuleList([nn.Linear(1, config.embed_dim) for _ in range(num_numerical)])
+        self.cat_projectors = nn.ModuleList([nn.Linear(config.cat_embed_dim, config.embed_dim) for _ in cat_cardinalities])
+        
         self.layers = nn.ModuleList([
             GATE_Layer(dim=config.embed_dim, n_heads=config.n_heads, dropout=config.dropout)
             for _ in range(config.depth)
         ])
+        
         self.pooling = AttentionPooling(config.embed_dim, n_heads=config.n_heads)
 
     def forward(self, x, return_attention=False):
@@ -206,14 +206,37 @@ def gate_pipeline(
                 
         optimizer = optim.AdamW(student.parameters(), lr=lr)
         loss_fn = DINOLoss(config.dino_out_dim).to(device)
-        
+
         def random_feature_drop(x, keep_ratio):
             batch_size, num_feats = x.shape
             k = max(1, int(keep_ratio * num_feats))
+            
+            # 1. 유지할 변수 선택 (마스크 생성)
             indices_to_keep = torch.argsort(torch.rand(batch_size, num_feats, device=x.device), dim=1)[:, :k]
             mask = torch.zeros_like(x, dtype=torch.bool).scatter_(1, indices_to_keep, True)
-            x_view = torch.where(mask, x, torch.zeros_like(x))
-            return x_view + torch.randn_like(x_view) * config.noise_std
+            
+            x_view = x.clone()
+            num_num = info['num_numerical']
+            cat_cards = info['categorical_cardinalities']
+            
+            # 2. 연속형 변수 처리 (0 ~ num_num - 1)
+            # 마스킹된 부분은 0.0 (평균)으로 대치하고, 살아남은 변수에 가우시안 노이즈 추가
+            if num_num > 0:
+                num_mask = mask[:, :num_num]
+                x_view[:, :num_num] = torch.where(num_mask, x[:, :num_num], torch.zeros_like(x[:, :num_num]))
+                x_view[:, :num_num] += torch.randn_like(x_view[:, :num_num]) * config.noise_std
+                
+            # 3. 범주형 변수 처리 (num_num ~ 끝)
+            # 마스킹된 부분은 0이 아닌 <unknown> 토큰 인덱스(card - 1)로 명확히 대치하고, 실수 노이즈는 제외
+            if len(cat_cards) > 0:
+                for i, card in enumerate(cat_cards):
+                    col_idx = num_num + i
+                    col_mask = mask[:, col_idx]
+                    mask_idx_val = float(card - 1) # <unknown> 클래스의 인덱스
+                    x_view[:, col_idx] = torch.where(col_mask, x[:, col_idx], torch.full_like(x[:, col_idx], mask_idx_val))
+            
+            return x_view
+
             
         for epoch in range(epochs):
             for x_batch in train_full_loader:
@@ -305,6 +328,7 @@ def gate_pipeline(
                     if confident_mask.sum() > 0:
                         pseudo_features.append(x_unlabeled[confident_mask].cpu())
                         pseudo_labels.append(preds[confident_mask].cpu())
+
             if len(pseudo_features) > 0:
                 X_pseudo, y_pseudo = torch.cat(pseudo_features, dim=0), torch.cat(pseudo_labels, dim=0)
                 print(f"Generated {len(y_pseudo)} pseudo-labels.")
@@ -313,10 +337,12 @@ def gate_pipeline(
                 print("No pseudo-labels generated."); return None, None
 
 
+
+
         pretrained_encoder = stage1_dino_pretrain(pretrain_epochs, config.pretrain_lr) if pretrain_epochs > 0 else GATE_Encoder(info['num_numerical'], info['categorical_cardinalities'], config).to(device)
         initial_model = stage2_modern_nca_finetune("[Step 2] 1st Fine-tuning", pretrained_encoder, finetune_epochs, config.finetune_lr, labeled_dataset, labeled_loader)
         
-        X_pseudo, y_pseudo = generate_pseudo_labels(initial_model, train_full_loader)
+        X_pseudo, y_pseudo = generate_pseudo_labels(initial_model, unlabeled_loader)
         
         if X_pseudo is None:
             final_model = initial_model
